@@ -1,11 +1,13 @@
-import { kartTune, raceTune, trackShape } from "./config";
+import { karts, raceTune, tuneFor, type Course, type KartSpec } from "./config";
 import { buildTrack, type Track } from "./track";
 
-export type Drive = { throttle: number; steer: number; drift: boolean };
+export type Drive = { throttle: number; steer: number; drift: boolean; use: boolean };
+export type Item = "boost" | "oil";
 
 export type Racer = {
   name: string;
   player: boolean;
+  spec: KartSpec;
   x: number;
   z: number;
   heading: number;
@@ -16,94 +18,128 @@ export type Racer = {
   lap: number;
   drift: number;
   boost: number;
+  steer: number;
+  item: Item | null;
   finished: number;
-  color: number;
+  slow: number;
 };
+
+export type Box = { along: number; back: number };
+export type Patch = { x: number; z: number; life: number };
 
 export type Race = {
   track: Track;
+  course: Course;
   racers: Racer[];
+  boxes: Box[];
+  patches: Patch[];
   time: number;
   started: boolean;
 };
 
-const angle = (value: number) => {
-  const turn = Math.PI * 2;
-  return ((value % turn) + turn) % turn;
+export const racerNames = ["나", "립", "모카", "준", "페리", "다트"];
+
+const turn = (value: number) => {
+  const circle = Math.PI * 2;
+  return ((value % circle) + circle) % circle;
 };
 
-const deltaAngle = (from: number, to: number) => {
-  let diff = angle(to) - angle(from);
+const delta = (from: number, to: number) => {
+  let diff = turn(to) - turn(from);
   if (diff > Math.PI) diff -= Math.PI * 2;
   if (diff < -Math.PI) diff += Math.PI * 2;
   return diff;
 };
 
-export function createRace(): Race {
-  const track = buildTrack();
-  const colors = [0x2f6fed, 0xf08a24, 0x1f9d57];
-  const names = ["나", "오렌지", "그린"];
-  const racers = names.map((name, index): Racer => {
-    const spot = track.pointAt(0);
-    const lateral = (index - 1) * 3.2;
+export function createRace(course: Course, kartId: string, solo = false): Race {
+  const track = buildTrack(course);
+  const chosen = karts.find((kart) => kart.id === kartId) ?? karts[0];
+  const count = solo ? 1 : raceTune.racers;
+  const racers = racerNames.slice(0, count).map((name, index): Racer => {
+    const spec = index === 0 ? chosen : karts[index % karts.length];
+    const row = Math.floor(index / 2);
+    const side = index % 2 === 0 ? -1 : 1;
+    const spot = track.pointAt(-12 - row * 4.4);
     return {
-      name, player: index === 0, color: colors[index],
-      x: spot.x + spot.nx * lateral, z: spot.z + spot.nz * lateral,
+      name, player: index === 0, spec,
+      x: spot.x + spot.nx * side * 2.15, z: spot.z + spot.nz * side * 2.15,
+      // heading 0 faces +z. Positive heading turns CCW, which is screen-left with the chase camera.
       heading: Math.atan2(spot.tx, spot.tz),
-      vx: 0, vz: 0, along: 0, traveled: 0, lap: 0,
-      drift: 0, boost: 0, finished: 0,
+      vx: 0, vz: 0, along: spot.along, traveled: -12 - row * 4.4, lap: 0,
+      drift: 0, boost: 0, steer: 0, item: null, finished: 0, slow: 0,
     };
   });
-  return { track, racers, time: 0, started: false };
+  const boxes = solo ? [] : [0.22, 0.48, 0.74].map((mark) => ({ along: track.length * mark, back: 0 }));
+  return { track, course, racers, boxes, patches: [], time: 0, started: false };
+}
+
+export function lapOf(race: Race, racer: Racer) {
+  if (racer.finished > 0) return race.course.laps;
+  const lap = Math.floor(Math.max(0, racer.traveled) / race.track.length) + 1;
+  return Math.min(race.course.laps, Math.max(1, lap));
 }
 
 export function stepRacer(race: Race, racer: Racer, drive: Drive, dt: number) {
-  const speed = Math.hypot(racer.vx, racer.vz);
-  const drifting = drive.drift && speed > 10;
-  const headingX = Math.sin(racer.heading);
-  const headingZ = Math.cos(racer.heading);
-  const accel = racer.boost > 0 ? kartTune.accel * 1.55 : kartTune.accel;
-  racer.vx += headingX * accel * Math.max(0, drive.throttle) * dt;
-  racer.vz += headingZ * accel * Math.max(0, drive.throttle) * dt;
-  if (drive.throttle < 0) {
-    racer.vx *= 1 - 3.4 * dt;
-    racer.vz *= 1 - 3.4 * dt;
+  const tune = tuneFor(racer.spec);
+  const input = racer.finished > 0 ? { throttle: 0, steer: 0, drift: false, use: false } : drive;
+  const hx = Math.sin(racer.heading);
+  const hz = Math.cos(racer.heading);
+  if (input.use && racer.item) {
+    if (racer.item === "boost") racer.boost = Math.max(racer.boost, tune.boostTime);
+    if (racer.item === "oil") race.patches.push({ x: racer.x - hx * 3.2, z: racer.z - hz * 3.2, life: 12 });
+    racer.item = null;
   }
-
-  const grip = drifting ? kartTune.driftGrip : kartTune.grip;
-  const blend = Math.min(1, grip * dt);
-  racer.vx += (headingX * speed - racer.vx) * blend;
-  racer.vz += (headingZ * speed - racer.vz) * blend;
+  const speed = Math.hypot(racer.vx, racer.vz);
+  const drifting = input.drift && speed > 9 && Math.abs(input.steer) > 0.2;
+  const forward = Math.max(0, input.throttle);
+  const reverse = Math.max(0, -input.throttle);
+  const accel = (racer.boost > 0 ? tune.accel * 1.45 : tune.accel);
+  racer.vx += hx * accel * forward * dt;
+  racer.vz += hz * accel * forward * dt;
+  racer.vx -= hx * accel * 0.45 * reverse * dt;
+  racer.vz -= hz * accel * 0.45 * reverse * dt;
+  if (racer.finished > 0) {
+    racer.vx *= 1 - 2.4 * dt;
+    racer.vz *= 1 - 2.4 * dt;
+  }
+  const blend = Math.min(1, (drifting ? tune.driftGrip : tune.grip) * dt);
+  racer.vx += (hx * speed - racer.vx) * blend;
+  racer.vz += (hz * speed - racer.vz) * blend;
   const next = Math.hypot(racer.vx, racer.vz);
-  const cap = racer.boost > 0 ? kartTune.boostSpeed : kartTune.maxSpeed;
+  const reverseCap = reverse > 0 && forward === 0 ? 0.35 : 1;
+  const cap = (racer.boost > 0 ? tune.boostSpeed : tune.maxSpeed) * (racer.slow > 0 ? 0.62 : 1) * reverseCap;
   if (next > cap) {
     racer.vx *= cap / next;
     racer.vz *= cap / next;
   }
-  racer.vx *= 1 - kartTune.drag * dt;
-  racer.vz *= 1 - kartTune.drag * dt;
-
-  const rate = drifting ? kartTune.driftSteer : kartTune.steer;
-  racer.heading = angle(racer.heading + drive.steer * rate * Math.min(1, next / 10) * dt);
+  racer.vx *= 1 - tune.drag * dt;
+  racer.vz *= 1 - tune.drag * dt;
+  racer.steer = input.steer;
+  racer.heading = turn(racer.heading + input.steer * (drifting ? tune.driftSteer : tune.steer) * Math.min(1, next / 9) * dt);
   if (drifting) racer.drift += dt;
   else {
-    if (racer.drift >= kartTune.driftCharge) racer.boost = kartTune.boostTime;
+    if (racer.drift >= tune.driftSuper) racer.boost = Math.max(racer.boost, tune.boostTime * 1.35);
+    else if (racer.drift >= tune.driftMini) racer.boost = Math.max(racer.boost, tune.boostTime);
     racer.drift = 0;
   }
   if (racer.boost > 0) racer.boost -= dt;
-
+  if (racer.slow > 0) racer.slow -= dt;
   racer.x += racer.vx * dt;
   racer.z += racer.vz * dt;
-  const on = race.track.project(racer.x, racer.z);
-  if (Math.abs(on.lateral) > trackShape.barrier) {
-    const clamped = Math.sign(on.lateral) * trackShape.barrier;
+
+  const on = race.track.project(racer.x, racer.z, racer.along);
+  if (Math.abs(on.lateral) > race.track.barrier) {
+    const clamped = Math.sign(on.lateral || 1) * race.track.barrier;
     racer.x = on.x + on.nx * clamped;
     racer.z = on.z + on.nz * clamped;
-    racer.vx *= 0.35;
-    racer.vz *= 0.35;
-  } else if (Math.abs(on.lateral) > trackShape.halfWidth) {
-    racer.vx *= 1 - 2.4 * dt;
-    racer.vz *= 1 - 2.4 * dt;
+    racer.vx *= 0.42;
+    racer.vz *= 0.42;
+  } else if (Math.abs(on.lateral) > race.track.halfWidth) {
+    racer.vx *= 1 - 2.6 * dt;
+    racer.vz *= 1 - 2.6 * dt;
+  }
+  for (const patch of race.patches) {
+    if (patch.life > 0 && Math.hypot(patch.x - racer.x, patch.z - racer.z) < 1.8) racer.slow = 0.8;
   }
 
   let moved = on.along - racer.along;
@@ -111,45 +147,63 @@ export function stepRacer(race: Race, racer: Racer, drive: Drive, dt: number) {
   if (moved < -race.track.length / 2) moved += race.track.length;
   racer.traveled += moved;
   racer.along = on.along;
-  racer.lap = Math.max(0, Math.floor(racer.traveled / race.track.length));
-  if (racer.lap >= raceTune.laps && racer.finished === 0) racer.finished = race.time;
-}
-
-export function aiDrive(race: Race, racer: Racer): Drive {
-  const ahead = race.track.pointAt(racer.along + raceTune.aiLookahead + (racer.color === 0xf08a24 ? 2 : 0));
-  const desired = Math.atan2(ahead.x - racer.x, ahead.z - racer.z);
-  const diff = deltaAngle(racer.heading, desired);
-  const steer = Math.max(-1, Math.min(1, diff * 1.8));
-  return { throttle: 1, steer, drift: Math.abs(diff) > 0.45 && Math.hypot(racer.vx, racer.vz) > 22 };
-}
-
-export function separate(race: Race) {
-  const racers = race.racers;
-  for (let i = 0; i < racers.length; i++) {
-    for (let j = i + 1; j < racers.length; j++) {
-      const a = racers[i];
-      const b = racers[j];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const dist = Math.hypot(dx, dz) || 0.001;
-      const need = kartTune.radius * 2;
-      if (dist >= need) continue;
-      const push = (need - dist) / 2;
-      const nx = dx / dist;
-      const nz = dz / dist;
-      a.x -= nx * push;
-      a.z -= nz * push;
-      b.x += nx * push;
-      b.z += nz * push;
-      const kick = 4;
-      a.vx -= nx * kick;
-      a.vz -= nz * kick;
-      b.vx += nx * kick;
-      b.vz += nz * kick;
+  racer.lap = lapOf(race, racer);
+  if (racer.traveled >= race.course.laps * race.track.length && racer.finished === 0) racer.finished = race.time;
+  if (racer.item === null) {
+    for (const box of race.boxes) {
+      const spot = race.track.pointAt(box.along);
+      const near = Math.hypot(spot.x - racer.x, spot.z - racer.z) < 3.2;
+      if (box.back <= 0 && near) {
+        racer.item = Math.round(box.along) % 2 === 0 ? "boost" : "oil";
+        box.back = 8;
+        break;
+      }
     }
   }
 }
 
+export function aiDrive(race: Race, racer: Racer): Drive {
+  const ahead = race.track.pointAt(racer.along + raceTune.aiLookahead);
+  const diff = delta(racer.heading, Math.atan2(ahead.x - racer.x, ahead.z - racer.z));
+  const steer = Math.max(-1, Math.min(1, diff * 1.7));
+  const drifting = Math.abs(diff) > 0.42 && Math.hypot(racer.vx, racer.vz) > 20;
+  return { throttle: 1, steer, drift: drifting, use: racer.item === "boost" };
+}
+
+export function separate(race: Race) {
+  for (let i = 0; i < race.racers.length; i++) {
+    for (let j = i + 1; j < race.racers.length; j++) {
+      const a = race.racers[i];
+      const b = race.racers[j];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dz) || 0.001;
+      const need = 2.1;
+      if (dist >= need) continue;
+      const push = (need - dist) / 2;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      a.x -= nx * push; a.z -= nz * push;
+      b.x += nx * push; b.z += nz * push;
+      a.vx -= nx * 3; a.vz -= nz * 3;
+      b.vx += nx * 3; b.vz += nz * 3;
+    }
+  }
+}
+
+export function stepRace(race: Race, driveFor: (racer: Racer) => Drive, dt: number) {
+  if (!race.started) return;
+  race.time += dt;
+  for (const racer of race.racers) stepRacer(race, racer, driveFor(racer), dt);
+  separate(race);
+  tickWorld(race, dt);
+}
+
+export function tickWorld(race: Race, dt: number) {
+  for (const box of race.boxes) if (box.back > 0) box.back -= dt;
+  race.patches = race.patches.filter((patch) => (patch.life -= dt) > 0);
+}
+
 export function standings(race: Race) {
-  return race.racers.slice().sort((a, b) => b.traveled - a.traveled);
+  return race.racers.slice().sort((a, b) => (a.finished || Infinity) - (b.finished || Infinity) || b.traveled - a.traveled);
 }

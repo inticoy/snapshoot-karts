@@ -4,37 +4,40 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>스냅카트</title>
-    <style>
-      html, body, canvas { margin: 0; height: 100%; background: #16351f; overflow: hidden; }
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: white; }
-      #hud { position: fixed; inset: 0; pointer-events: none; }
-      #pos { position: absolute; top: 18px; left: 20px; font-size: 42px; font-weight: 760; letter-spacing: -0.04em; }
-      #pos small { font-size: 18px; font-weight: 650; opacity: 0.8; }
-      #lap, #speed { position: absolute; top: 22px; right: 20px; text-align: right; font-weight: 700; }
-      #speed { top: 48px; font-variant-numeric: tabular-nums; font-weight: 600; }
-      #boost { position: absolute; left: 20px; bottom: 22px; width: 160px; height: 10px; border-radius: 99px; background: rgba(255,255,255,.25); overflow: hidden; }
-      #boost span { display: block; height: 100%; width: 0; background: #ffd15a; }
-      #hint { position: absolute; left: 20px; bottom: 42px; font-size: 13px; opacity: 0.85; }
-      #banner { position: absolute; inset: 0; display: grid; place-items: center; font-size: 64px; font-weight: 800; text-shadow: 0 8px 24px rgba(0,0,0,.35); }
-      #touch { position: absolute; left: 0; right: 0; bottom: 16px; display: none; justify-content: center; gap: 10px; pointer-events: auto; }
-      #touch button { width: 92px; height: 64px; border: 0; border-radius: 16px; background: rgba(255,255,255,.2); color: white; font: 700 16px inherit; }
-      @media (pointer: coarse) { #touch { display: flex; } #hint { display: none; } }
-    </style>
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <div id="hud">
-      <div id="pos">1<small> / 3</small></div>
+    <div id="hud" hidden>
+      <div id="place">1<small> / 6</small></div>
+      <div id="course">호수 서킷</div>
       <div id="lap">랩 1 / 3</div>
       <div id="speed">0</div>
-      <div id="hint">방향키로 달리고, Shift로 드리프트</div>
-      <div id="boost"><span id="boostBar"></span></div>
+      <div id="item">아이템 없음</div>
+      <div id="drift"><span></span></div>
+      <canvas id="map" width="180" height="180"></canvas>
       <div id="banner"></div>
       <div id="touch">
         <button id="left" type="button">왼쪽</button>
+        <button id="brake" type="button">브레이크</button>
+        <button id="gas" type="button">가속</button>
         <button id="drift" type="button">드리프트</button>
+        <button id="item" type="button">아이템</button>
         <button id="right" type="button">오른쪽</button>
       </div>
     </div>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="menu">
+      <div class="sheet">
+        <div class="brand">스냅카트</div>
+        <div class="cols">
+          <div>
+            <div id="menu-title"></div>
+            <div id="menu-list"></div>
+          </div>
+          <div id="menu-detail"></div>
+        </div>
+        <div class="keys-hint">↑↓ 이동 · Enter 선택 · Esc 뒤로</div>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
